@@ -8,11 +8,42 @@
 
 $ErrorActionPreference = "Stop"
 
+# Where the compiled `live_tunnel` test binary is. Cargo is asked for the path
+# instead of scanning target\debug\deps, because cargo knows where it put the
+# binary even on a build that had nothing to do, while the scan quietly comes up
+# empty when a restored build cache has left the directory without it. The scan
+# could also hand back a binary left over from an older commit, which would run
+# the tests against the wrong code without saying so.
 function Get-LiveTestExe {
-    $found = Get-ChildItem -Path "target\debug\deps" -Filter "live_tunnel-*.exe" -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if (-not $found) { throw "live_tunnel test binary not found; run 'cargo test -p deterium-engine --test live_tunnel --no-run' first" }
-    return $found.FullName
+    $exe = Build-LiveTestExe
+    if (-not $exe) {
+        # Cargo can call the test up to date while its binary is gone: that is
+        # what a cache that keeps fingerprints but drops binaries leaves behind.
+        # Clearing the crate makes the next build link it for real.
+        Write-Host "cargo reports the live_tunnel binary as built but it is not on disk; rebuilding deterium-engine"
+        & cargo clean -p deterium-engine
+        if ($LASTEXITCODE -ne 0) { throw "cargo clean -p deterium-engine failed (exit $LASTEXITCODE)" }
+        $exe = Build-LiveTestExe
+    }
+    if (-not $exe) { throw "live_tunnel test binary still missing after a clean rebuild of deterium-engine" }
+    return $exe
+}
+
+# Builds the test if it needs building, then returns its path. $null when cargo
+# named no binary, or named one that is not on disk.
+function Build-LiveTestExe {
+    $lines = & cargo test -p deterium-engine --test live_tunnel --no-run --message-format=json
+    if ($LASTEXITCODE -ne 0) { throw "cargo test -p deterium-engine --test live_tunnel --no-run failed (exit $LASTEXITCODE)" }
+    $exe = $null
+    foreach ($line in $lines) {
+        if ($line -isnot [string] -or -not $line.StartsWith("{")) { continue }
+        $msg = $line | ConvertFrom-Json
+        if ($msg.reason -eq "compiler-artifact" -and $msg.executable -and $msg.target.name -eq "live_tunnel") {
+            $exe = $msg.executable
+        }
+    }
+    if ($exe -and (Test-Path $exe)) { return $exe }
+    return $null
 }
 
 function Get-Trace([string]$Url) {
