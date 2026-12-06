@@ -160,7 +160,7 @@ mod imp {
                 (open.id().clone(), toggle.id().clone(), quit.id().clone());
             {
                 let (queue, ctx) = (actions.clone(), ctx.clone());
-                MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+                MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
                     let action = if event.id == open_id {
                         Action::Open
                     } else if event.id == toggle_id {
@@ -174,7 +174,7 @@ mod imp {
                     };
                     queue.lock().unwrap_or_else(|e| e.into_inner()).push(action);
                     ctx.request_repaint();
-                }));
+                })));
             }
             {
                 let (queue, ctx) = (actions.clone(), ctx.clone());

@@ -82,7 +82,7 @@ pub fn radial_glow(
 
 fn animate_color(ctx: &egui::Context, id: &str, target: Color32) -> Color32 {
     let channel = |name: &str, value: u8| {
-        ctx.animate_value_with_time(egui::Id::new((id, name)), value as f32, 0.7) as u8
+        ctx.animate_value_with_time(egui::Id::unique((id, name)), value as f32, 0.7) as u8
     };
     Color32::from_rgb(
         channel("r", target.r()),
@@ -284,7 +284,7 @@ pub fn show_toast(ctx: &egui::Context, slot: &mut Option<Toast>) {
         return;
     }
 
-    egui::Area::new(egui::Id::new("toast"))
+    egui::Area::new(egui::Id::unique("toast"))
         .anchor(Align2::RIGHT_BOTTOM, vec2(-22.0, -22.0))
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {

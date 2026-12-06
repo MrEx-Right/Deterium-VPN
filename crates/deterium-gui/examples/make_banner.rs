@@ -410,7 +410,7 @@ fn main() {
         .expect("egui ships Ubuntu-Light")
         .font
         .clone();
-    let font = FontRef::try_from_slice(&font_bytes).expect("parse font");
+    let font = FontRef::try_from_slice((*font_bytes).as_ref()).expect("parse font");
 
     canvas.text(
         &font,

@@ -89,7 +89,7 @@ pub fn power_button(
     );
     let response = ui.interact(
         hit_rect,
-        ui.id().with("power_button"),
+        ui.scope_id().with("power_button"),
         if enabled {
             Sense::click()
         } else {

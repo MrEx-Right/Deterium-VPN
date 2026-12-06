@@ -16,20 +16,21 @@ deterium-engine.workspace = true
 deterium-secrets.workspace = true
 deterium-proto-wireguard.workspace = true
 # glow (OpenGL) as in 0.28; 0.36 switched its default renderer to wgpu.
-eframe = { version = "0.36", default-features = false, features = ["accesskit", "default_fonts", "glow", "links", "wayland", "web_screen_reader", "x11"] }
-rfd = "0.14"
+# clipboard and system_fonts became opt-in in 0.37; both were on before.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "web_screen_reader", "x11"] }
+rfd = "0.18"
 serde.workspace = true
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 deterium-service.workspace = true
-tray-icon = { version = "0.19", default-features = false }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+tray-icon = { version = "0.28", default-features = false }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 png = "0.18"
 ab_glyph = "0.2"
-egui = "0.36"
+egui = "0.38"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
