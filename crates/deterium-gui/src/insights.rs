@@ -494,6 +494,8 @@ fn rows(ui: &mut egui::Ui, id: &str, content: impl FnOnce(&mut Vec<(String, Stri
     egui::Grid::new(id)
         .num_columns(2)
         .spacing([30.0, 9.0])
+        // Plain rows, as before: see the note in hero.rs.
+        .striped(false)
         .show(ui, |ui| {
             for (key, value) in list {
                 ui.label(RichText::new(key).size(13.0).color(DIM));

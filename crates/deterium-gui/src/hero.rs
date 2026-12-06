@@ -278,6 +278,10 @@ pub fn detail_rows(ui: &mut egui::Ui, profile: &ServerProfile) {
     egui::Grid::new("profile_details")
         .num_columns(2)
         .spacing([30.0, 10.0])
+        // egui 0.38 stripes grids unless told not to, and paints the stripes
+        // in faint_bg_color, which is the card colour here: these rows would
+        // come out banded. They were plain before, so say so.
+        .striped(false)
         .show(ui, |ui| {
             match (&profile.wireguard, &profile.openvpn) {
                 (Some(wg), _) => {
