@@ -56,6 +56,11 @@ These are documented and on the roadmap:
   that time so OpenVPN can look it up (the server's name can leak that way, and
   nothing else of yours). A connection that fails before it ever came up (wrong
   password, dead server) lifts the block again; a tunnel that was up keeps it.
+- An imported `.ovpn` is read the way OpenVPN itself reads it (quotes,
+  backslash escapes, `setenv opt`, inline blocks, `<connection>` blocks, a
+  byte-order mark), so a directive can't be hidden from the check. A config
+  with a NUL character or a line over 250 characters is refused, because
+  OpenVPN would read those lines differently.
 - The WireGuard kill switch is in force before the tunnel is built, like
   OpenVPN's: only the VPN server (and DHCP, and the local network if allowed)
   can be reached while the adapter and routes are being set up. The server's
