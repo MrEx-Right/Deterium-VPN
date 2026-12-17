@@ -59,6 +59,9 @@ These are documented and on the roadmap:
   When the background service is keeping the kill switch armed (after a
   restart, or from an earlier connection), a failed connection puts the
   service's hold back instead.
+- DHCP stays open while the kill switch is on, but only toward where a DHCP
+  server can be: requests go to broadcast/multicast or the local network,
+  answers come back from anywhere.
 - An imported `.ovpn` is read the way OpenVPN itself reads it (quotes,
   backslash escapes, `setenv opt`, inline blocks, `<connection>` blocks, a
   byte-order mark), so a directive can't be hidden from the check. A config

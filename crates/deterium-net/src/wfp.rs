@@ -176,14 +176,25 @@ fn layers_for(rule: &Rule) -> Vec<(GUID, Family)> {
         _ => None,
     });
 
+    let outbound = !rule.when.contains(&Matcher::Inbound);
+    let inbound = !rule.when.contains(&Matcher::Outbound);
+
     let mut layers = Vec::new();
     if only != Some(Family::V6) {
-        layers.push((FWPM_LAYER_ALE_AUTH_CONNECT_V4, Family::V4));
-        layers.push((FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, Family::V4));
+        if outbound {
+            layers.push((FWPM_LAYER_ALE_AUTH_CONNECT_V4, Family::V4));
+        }
+        if inbound {
+            layers.push((FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, Family::V4));
+        }
     }
     if only != Some(Family::V4) {
-        layers.push((FWPM_LAYER_ALE_AUTH_CONNECT_V6, Family::V6));
-        layers.push((FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, Family::V6));
+        if outbound {
+            layers.push((FWPM_LAYER_ALE_AUTH_CONNECT_V6, Family::V6));
+        }
+        if inbound {
+            layers.push((FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, Family::V6));
+        }
     }
     layers
 }
@@ -199,7 +210,7 @@ fn add_filter(
     let mut conditions: Vec<FWPM_FILTER_CONDITION0> = rule
         .when
         .iter()
-        .map(|m| condition(m, family, &mut owned))
+        .filter_map(|m| condition(m, family, &mut owned))
         .collect();
 
     let name = wide(&format!("Deterium: {}", rule.name));
@@ -232,7 +243,13 @@ fn add_filter(
     Ok(())
 }
 
-fn condition(matcher: &Matcher, family: Family, owned: &mut Owned) -> FWPM_FILTER_CONDITION0 {
+/// The filter condition for a matcher; `None` for a direction, which is
+/// expressed by the layer the filter goes in (see [`layers_for`]).
+fn condition(
+    matcher: &Matcher,
+    family: Family,
+    owned: &mut Owned,
+) -> Option<FWPM_FILTER_CONDITION0> {
     // SAFETY: all-zero is a valid (empty) condition; we set the fields that matter.
     let mut c: FWPM_FILTER_CONDITION0 = unsafe { std::mem::zeroed() };
     c.matchType = FWP_MATCH_EQUAL;
@@ -299,8 +316,9 @@ fn condition(matcher: &Matcher, family: Family, owned: &mut Owned) -> FWPM_FILTE
                 _ => unreachable!("address family mismatch"),
             }
         }
+        Matcher::Outbound | Matcher::Inbound => return None,
     }
-    c
+    Some(c)
 }
 
 #[cfg(test)]
@@ -324,6 +342,33 @@ mod tests {
         let addr: SocketAddr = format!("{ip}:80").parse().unwrap();
         TcpStream::connect_timeout(&addr, Duration::from_millis(1500))
             .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+    }
+
+    #[test]
+    fn a_direction_picks_the_layers_and_adds_no_condition() {
+        let rule = |when| Rule {
+            name: "t",
+            action: Action::Permit,
+            weight: 1,
+            when,
+        };
+        let out = layers_for(&rule(vec![
+            Matcher::Outbound,
+            Matcher::RemoteAddress(Cidr::parse("10.0.0.0/8").unwrap()),
+        ]));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0.data1, FWPM_LAYER_ALE_AUTH_CONNECT_V4.data1);
+        let inbound = layers_for(&rule(vec![Matcher::Inbound]));
+        assert_eq!(inbound.len(), 2, "both families, accepts only");
+        assert!(inbound.iter().all(|(layer, _)| {
+            layer.data1 == FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4.data1
+                || layer.data1 == FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6.data1
+        }));
+        assert_eq!(layers_for(&rule(vec![])).len(), 4);
+
+        let mut owned = Owned::default();
+        assert!(condition(&Matcher::Outbound, Family::V4, &mut owned).is_none());
+        assert!(condition(&Matcher::LocalPort(68), Family::V4, &mut owned).is_some());
     }
 
     #[test]

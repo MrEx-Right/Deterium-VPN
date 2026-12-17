@@ -79,6 +79,10 @@ pub enum Matcher {
     Protocol(Protocol),
     RemotePort(u16),
     LocalPort(u16),
+    /// Only traffic this PC starts (connections and datagrams it sends).
+    Outbound,
+    /// Only traffic arriving that this PC did not ask for.
+    Inbound,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +94,21 @@ pub struct Rule {
     /// All must match. Empty = matches everything.
     pub when: Vec<Matcher>,
 }
+
+/// Where a DHCPv4 request may go: broadcast, or a server on the local network
+/// (private, link-local or carrier-grade NAT addresses).
+const DHCPV4_SERVERS: &[&str] = &[
+    "255.255.255.255/32",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "100.64.0.0/10",
+];
+
+/// Where a DHCPv6 request may go: the all-servers multicast group or a
+/// link-local server.
+const DHCPV6_SERVERS: &[&str] = &["ff02::1:2/128", "fe80::/10"];
 
 const LAN_RANGES: &[&str] = &[
     "10.0.0.0/8",
@@ -135,13 +154,35 @@ pub fn build_rules(policy: &LeakPolicy, tunnel_luid: u64) -> Vec<Rule> {
         });
     }
     // Without DHCP the network's own lease can lapse and take everything
-    // (the VPN's route to its server included) down with it.
-    for (name, local, remote) in [("DHCPv4", 68, 67), ("DHCPv6", 546, 547)] {
+    // (the VPN's route to its server included) down with it. What this PC
+    // sends goes only where a DHCP server can be (broadcast, multicast, the
+    // local network), so no program can use the DHCP ports to reach anything
+    // else; a renewal sent to a server elsewhere falls back to a broadcast.
+    // Answers are let in from wherever the network's DHCP server is.
+    for (name, local, remote, servers) in [
+        ("DHCPv4", 68, 67, DHCPV4_SERVERS),
+        ("DHCPv6", 546, 547, DHCPV6_SERVERS),
+    ] {
+        for range in servers {
+            rules.push(Rule {
+                name,
+                action: Action::Permit,
+                weight: 12,
+                when: vec![
+                    Matcher::Outbound,
+                    Matcher::Protocol(Protocol::Udp),
+                    Matcher::LocalPort(local),
+                    Matcher::RemotePort(remote),
+                    Matcher::RemoteAddress(Cidr::parse(range).expect("built-in range is valid")),
+                ],
+            });
+        }
         rules.push(Rule {
             name,
             action: Action::Permit,
             weight: 12,
             when: vec![
+                Matcher::Inbound,
                 Matcher::Protocol(Protocol::Udp),
                 Matcher::LocalPort(local),
                 Matcher::RemotePort(remote),
@@ -389,6 +430,60 @@ mod tests {
             0,
             allow_dns,
         )
+    }
+
+    #[test]
+    fn dhcp_requests_may_only_go_where_a_dhcp_server_can_be() {
+        let rules = build_rules(&policy(true, false, false), 7);
+        let dhcp: Vec<&Rule> = rules
+            .iter()
+            .filter(|r| r.name.starts_with("DHCP"))
+            .collect();
+        let outbound: Vec<&Rule> = dhcp
+            .iter()
+            .copied()
+            .filter(|r| r.when.contains(&Matcher::Outbound))
+            .collect();
+        assert!(!outbound.is_empty());
+        for rule in &outbound {
+            let Some(Matcher::RemoteAddress(to)) = rule
+                .when
+                .iter()
+                .find(|m| matches!(m, Matcher::RemoteAddress(_)))
+            else {
+                panic!("{rule:?} lets DHCP requests go anywhere");
+            };
+            for outside in ["8.8.8.8", "203.0.113.10", "2001:db8::1"] {
+                assert!(!to.contains(outside.parse().unwrap()), "{rule:?}");
+            }
+        }
+        let reaches = |ip: &str| {
+            let ip: IpAddr = ip.parse().unwrap();
+            outbound.iter().any(|r| {
+                r.when
+                    .iter()
+                    .any(|m| matches!(m, Matcher::RemoteAddress(c) if c.contains(ip)))
+            })
+        };
+        for server in [
+            "255.255.255.255",
+            "192.168.1.1",
+            "10.0.0.1",
+            "ff02::1:2",
+            "fe80::1",
+        ] {
+            assert!(reaches(server), "{server}");
+        }
+        // Every rule is one direction or the other, and answers come back in.
+        assert!(dhcp
+            .iter()
+            .all(|r| r.when.contains(&Matcher::Outbound) != r.when.contains(&Matcher::Inbound)));
+        assert_eq!(
+            dhcp.iter()
+                .filter(|r| r.when.contains(&Matcher::Inbound))
+                .count(),
+            2
+        );
     }
 
     #[test]
