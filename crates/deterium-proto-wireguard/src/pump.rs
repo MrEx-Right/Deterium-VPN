@@ -24,6 +24,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// Pause after a socket error other than a timeout.
+const ERROR_BACKOFF: Duration = Duration::from_millis(100);
 /// Large enough for a jumbo packet plus WireGuard's framing overhead.
 const BUF_SIZE: usize = 65_536 + 128;
 const NO_HANDSHAKE: u64 = u64::MAX;
@@ -183,8 +185,11 @@ fn control_loop(shared: &Shared) {
                 ) => {}
             Err(_) => {
                 // Anything else usually means the socket itself is bad (for
-                // example after a network change); replace it.
+                // example after a network change); replace it. Then wait a
+                // moment: while the network is gone neither the old socket nor
+                // a new one works, and retrying at once would spin the CPU.
                 shared.rebind();
+                thread::sleep(ERROR_BACKOFF);
             }
         }
 

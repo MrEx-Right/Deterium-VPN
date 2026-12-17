@@ -44,6 +44,15 @@ const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
 
 const MAX_CLIENT_THREADS: usize = 32;
 
+/// One of the `MAX_CLIENT_THREADS` slots, given back when dropped.
+struct ClientSlot(Arc<AtomicUsize>);
+
+impl Drop for ClientSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn wide(text: &str) -> Vec<u16> {
     std::ffi::OsStr::new(text)
         .encode_wide()
@@ -164,10 +173,12 @@ pub fn serve_with_access_list(
         }
         active.fetch_add(1, Ordering::SeqCst);
         let handler = handler.clone();
-        let active = active.clone();
+        let slot = ClientSlot(active.clone());
         thread::spawn(move || {
+            // Released even if the handler panics, or every panic would use
+            // up one of the client slots for good.
+            let _slot = slot;
             answer(pipe, &*handler);
-            active.fetch_sub(1, Ordering::SeqCst);
         });
     }
 }

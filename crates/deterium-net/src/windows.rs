@@ -51,6 +51,7 @@ const ERROR_NOT_FOUND: u32 = 1168;
 const ERROR_NO_MORE_ITEMS: u32 = 259;
 const ERROR_OBJECT_ALREADY_EXISTS: u32 = 5010;
 const WAIT_TIMEOUT: u32 = 258;
+const WAIT_FAILED: u32 = 0xFFFF_FFFF;
 
 fn os_error(op: &'static str, code: u32) -> NetError {
     let hint = match code {
@@ -720,8 +721,11 @@ impl TunDevice for WintunTun {
                     return Err(io::Error::from_raw_os_error(code as i32));
                 }
                 // Queue is empty: sleep until Wintun signals a packet (or timeout).
-                if WaitForSingleObject(self.read_event, millis) == WAIT_TIMEOUT {
-                    return Ok(None);
+                match WaitForSingleObject(self.read_event, millis) {
+                    WAIT_TIMEOUT => return Ok(None),
+                    // The event is unusable: waiting again would only spin.
+                    WAIT_FAILED => return Err(io::Error::last_os_error()),
+                    _ => {}
                 }
             }
         }

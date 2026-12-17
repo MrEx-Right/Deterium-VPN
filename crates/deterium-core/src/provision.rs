@@ -52,7 +52,8 @@ pub fn wireguard_server_script(setup: &WireGuardServerSetup) -> Result<String, S
         return Err("the client tunnel address must be IPv4".into());
     }
 
-    let mask = u32::MAX << (32 - prefix as u32);
+    // `/0` has no network bits (and a shift by 32 would overflow).
+    let mask = u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0);
     let network = std::net::Ipv4Addr::from(u32::from(server_v4) & mask);
     let nat_subnet = format!("{network}/{prefix}");
 
@@ -129,6 +130,14 @@ mod tests {
         assert!(script.contains("-s 10.66.66.0/24"));
         assert!(script.contains("wg-quick@deterium0"));
         assert!(script.starts_with("#!/usr/bin/env bash"));
+    }
+
+    #[test]
+    fn a_slash_zero_subnet_does_not_overflow() {
+        let mut setup = WireGuardServerSetup::new(KEY);
+        setup.server_cidr = "10.66.66.1/0".into();
+        let script = wireguard_server_script(&setup).unwrap();
+        assert!(script.contains("-s 0.0.0.0/0"));
     }
 
     #[test]
