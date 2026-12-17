@@ -234,12 +234,12 @@ mod tests {
 
     #[test]
     fn only_an_older_service_needs_an_update() {
-        let app = Version(0, 6, 1);
+        let app = Version(0, 6, 2);
         assert!(older_than("0.1.0", app));
-        assert!(older_than("0.6.0", app));
-        assert!(!older_than("0.6.1", app));
+        assert!(older_than("0.6.1", app));
+        assert!(!older_than("0.6.2", app));
         // A newer service (an older app build was started) works fine.
-        assert!(!older_than("0.7.0", app));
+        assert!(!older_than("0.6.3", app));
         assert!(!older_than("", app));
         assert!(!older_than("0.6", app));
     }
