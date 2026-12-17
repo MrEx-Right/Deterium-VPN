@@ -453,6 +453,18 @@ impl DeteriumApp {
             }
             ctx.request_repaint_after(FRAME_INTERVAL);
         }
+        // The tunnel ended without the app asking (the service took it down,
+        // or it was turned off elsewhere): show it as off, not as "Connecting".
+        if matches!(
+            &self.connection,
+            Connection::Active {
+                status: TunnelStatus::Disconnected,
+                ..
+            }
+        ) {
+            self.connection = Connection::Idle;
+            self.toast = Some(toast("The VPN connection was closed", WARN));
+        }
         self.sync_telemetry();
     }
 
@@ -533,6 +545,15 @@ impl DeteriumApp {
     fn delete(&mut self, id: Uuid) {
         if self.is_busy(id) {
             self.disconnect();
+            // A server whose tunnel is still up is not deleted: it would be
+            // left running with nothing in the app to turn it off.
+            if !matches!(self.connection, Connection::Idle) {
+                self.toast = Some(toast(
+                    "Couldn't disconnect, so the server was not deleted",
+                    BAD,
+                ));
+                return;
+            }
         }
         let Some(stored) = self.profile(id).cloned() else {
             return;
@@ -625,10 +646,26 @@ impl DeteriumApp {
         } = std::mem::replace(&mut self.connection, Connection::Idle)
         {
             if let Err(err) = tunnel.disconnect() {
-                self.connection = Connection::Failed {
-                    profile,
-                    message: err.to_string(),
+                // The service may still be holding the tunnel: keep showing it
+                // (so it can be disconnected again) instead of losing track.
+                self.connection = match deterium_engine::attach() {
+                    Some((held, tunnel)) => {
+                        let status = tunnel.status();
+                        Connection::Active {
+                            profile: held,
+                            mode: tunnel.mode(),
+                            connected_at: (status == TunnelStatus::Connected).then(Instant::now),
+                            status,
+                            tunnel,
+                            started: Instant::now(),
+                        }
+                    }
+                    None => Connection::Failed {
+                        profile,
+                        message: err.to_string(),
+                    },
                 };
+                self.toast = Some(toast(format!("Couldn't disconnect: {err}"), BAD));
             }
         }
     }

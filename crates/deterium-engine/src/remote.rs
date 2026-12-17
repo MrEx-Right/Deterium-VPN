@@ -18,6 +18,9 @@ struct Snapshot {
     active: Option<ActiveTunnel>,
     /// Set when the service stopped answering.
     lost_contact: bool,
+    /// Whether the service has reported at least once. Until then a tunnel
+    /// that was just asked for is still coming up, not gone.
+    answered: bool,
 }
 
 pub struct RemoteTunnel {
@@ -31,6 +34,7 @@ pub struct RemoteTunnel {
 impl RemoteTunnel {
     fn watching(profile_id: Uuid, initial: Option<ActiveTunnel>) -> Self {
         let snapshot = Arc::new(Mutex::new(Snapshot {
+            answered: initial.is_some(),
             active: initial,
             lost_contact: false,
         }));
@@ -46,6 +50,7 @@ impl RemoteTunnel {
                         Ok(Response::Status(status)) => {
                             shared.active = status.active;
                             shared.lost_contact = false;
+                            shared.answered = true;
                         }
                         _ => shared.lost_contact = true,
                     }
@@ -76,13 +81,14 @@ impl RemoteTunnel {
     }
 
     pub fn status(&self) -> TunnelStatus {
-        if self
-            .snapshot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .lost_contact
         {
-            return TunnelStatus::Error;
+            let shared = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.lost_contact {
+                return TunnelStatus::Error;
+            }
+            if !shared.answered {
+                return TunnelStatus::Connecting;
+            }
         }
         // Gone from the service (disconnected from elsewhere) reads as disconnected.
         self.mine().map_or(TunnelStatus::Disconnected, |a| a.status)
