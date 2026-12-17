@@ -215,7 +215,17 @@ impl Manager {
             });
         }
 
-        if inner.active.is_none() {
+        // No tunnel, or one that has failed or ended by itself: its own rules
+        // may be gone already (an attempt that never came up lifts them), so
+        // while armed the hold has to be back until the user connects again
+        // or turns protection off.
+        let tunnel_down = inner.active.as_ref().is_none_or(|active| {
+            matches!(
+                active.tunnel.status(),
+                TunnelStatus::Error | TunnelStatus::Disconnected
+            )
+        });
+        if tunnel_down {
             if let Some(armed) = inner.armed.as_mut() {
                 if armed.hold.is_none() && Instant::now() >= armed.next_retry {
                     match self
@@ -314,17 +324,20 @@ impl Manager {
             Ok(tunnel) => {
                 let pending_arm = (kill_switch && !servers.is_empty())
                     .then(|| ArmedState::new(profile.id, profile.security.allow_lan, &servers));
-                if pending_arm.is_none() {
-                    if kill_switch {
-                        (self.log)(
-                            "couldn't work out the VPN server's address, so the kill switch will not hold after a restart",
-                        );
-                    }
+                if !kill_switch {
                     // This connection has no kill switch: nothing to keep armed.
                     self.disarm(&mut inner);
-                } else if let Some(armed) = inner.armed.as_mut() {
-                    // The tunnel's own rules take over from the hold.
-                    armed.hold = None;
+                } else {
+                    if pending_arm.is_none() {
+                        // Not a turn-off: a note from before stays as it is.
+                        (self.log)(
+                            "couldn't work out the VPN server's address, so this connection's kill switch will not hold after a restart",
+                        );
+                    }
+                    if let Some(armed) = inner.armed.as_mut() {
+                        // The tunnel's own rules take over from the hold.
+                        armed.hold = None;
+                    }
                 }
                 inner.active = Some(Active {
                     profile_id: profile.id,
@@ -415,13 +428,17 @@ mod tests {
         stopped: AtomicUsize,
         /// What the fake tunnels report.
         coming_up: AtomicBool,
+        /// The fake tunnels have failed by themselves.
+        failed: AtomicBool,
     }
 
     struct FakeTunnel(Arc<Counters>);
 
     impl Running for FakeTunnel {
         fn status(&self) -> TunnelStatus {
-            if self.0.coming_up.load(Ordering::SeqCst) {
+            if self.0.failed.load(Ordering::SeqCst) {
+                TunnelStatus::Error
+            } else if self.0.coming_up.load(Ordering::SeqCst) {
                 TunnelStatus::Connecting
             } else {
                 TunnelStatus::Connected
@@ -835,6 +852,73 @@ mod tests {
             "a failed attempt is not a turn-off"
         );
         assert!(rig.manager.status().armed.is_some());
+    }
+
+    #[test]
+    fn a_tunnel_that_fails_by_itself_while_armed_puts_the_hold_back() {
+        let store = MemStore::default();
+        store
+            .save(&ArmedState::new(Uuid::new_v4(), true, &[server()]))
+            .unwrap();
+        let rig = rig_with(None, vec![server()], store);
+        rig.manager.restore();
+        rig.counters.coming_up.store(true, Ordering::SeqCst);
+        rig.manager.handle(Request::Connect {
+            profile: protected("a"),
+        });
+        rig.manager.tick();
+        assert_eq!(
+            rig.blocker.alive.load(Ordering::SeqCst),
+            0,
+            "the tunnel's own rules cover the attempt"
+        );
+
+        // The attempt dies (wrong password, dead server) and lifts its rules.
+        rig.counters.failed.store(true, Ordering::SeqCst);
+        rig.manager.tick();
+        assert_eq!(rig.blocker.alive.load(Ordering::SeqCst), 1);
+        assert!(
+            !rig.blocker.calls.lock().unwrap().last().copied().unwrap().1,
+            "DNS stays closed"
+        );
+        rig.manager.tick();
+        assert_eq!(
+            rig.blocker.alive.load(Ordering::SeqCst),
+            1,
+            "no second hold"
+        );
+        assert!(rig.store.load().is_some(), "still armed");
+
+        // Turning protection off still gives the network back.
+        rig.manager.handle(Request::Disconnect);
+        assert_eq!(rig.blocker.alive.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_failed_tunnel_without_an_armed_note_holds_nothing() {
+        let rig = rig();
+        rig.counters.coming_up.store(true, Ordering::SeqCst);
+        rig.manager.handle(Request::Connect {
+            profile: protected("a"),
+        });
+        rig.counters.failed.store(true, Ordering::SeqCst);
+        rig.manager.tick();
+        assert_eq!(rig.blocker.alive.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_looked_up_does_not_disarm_an_earlier_note() {
+        let store = MemStore::default();
+        let earlier = ArmedState::new(Uuid::new_v4(), true, &[server()]);
+        store.save(&earlier).unwrap();
+        let rig = rig_with(None, vec![], store);
+        rig.manager.restore();
+        rig.manager.handle(Request::Connect {
+            profile: protected("a"),
+        });
+        rig.manager.tick();
+        assert_eq!(rig.store.load(), Some(earlier.clone()));
+        assert_eq!(rig.manager.status().armed, Some(earlier.profile_id));
     }
 
     #[test]

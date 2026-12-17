@@ -56,6 +56,9 @@ These are documented and on the roadmap:
   that time so OpenVPN can look it up (the server's name can leak that way, and
   nothing else of yours). A connection that fails before it ever came up (wrong
   password, dead server) lifts the block again; a tunnel that was up keeps it.
+  When the background service is keeping the kill switch armed (after a
+  restart, or from an earlier connection), a failed connection puts the
+  service's hold back instead.
 - An imported `.ovpn` is read the way OpenVPN itself reads it (quotes,
   backslash escapes, `setenv opt`, inline blocks, `<connection>` blocks, a
   byte-order mark), so a directive can't be hidden from the check. A config

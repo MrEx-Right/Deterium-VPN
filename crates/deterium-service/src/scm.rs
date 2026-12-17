@@ -179,11 +179,23 @@ pub fn serve_until_stopped(
         thread::sleep(Duration::from_millis(200));
     }
 
-    crate::log("service stopping");
+    // The loop also ends when the pipe server dies by itself. Nobody asked for
+    // that stop, so the kill switch stays armed, and the error makes Windows
+    // restart the service (see the failure actions in `install`), which then
+    // puts the hold back from the note.
+    let pipe_died = !stop.load(Ordering::SeqCst);
+    crate::log(if pipe_died {
+        "the pipe server stopped unexpectedly; restarting the service"
+    } else {
+        "service stopping"
+    });
     let _ = deterium_ipc::stop_server(PIPE_NAME, &stop_flag, server);
     // A stop somebody asked for turns the kill switch off; Windows shutting
-    // down keeps it armed for the next boot.
-    manager.shutdown(!SYSTEM_SHUTDOWN.load(Ordering::SeqCst));
+    // down (or the pipe dying) keeps it armed for the next start.
+    manager.shutdown(!pipe_died && !SYSTEM_SHUTDOWN.load(Ordering::SeqCst));
+    if pipe_died {
+        return Err("the pipe server stopped unexpectedly".into());
+    }
     crate::log("service stopped");
     Ok(())
 }
